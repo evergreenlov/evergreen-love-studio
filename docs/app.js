@@ -7988,8 +7988,9 @@
   }
   /* ================= Llavero «Ingeniería & Construcción» con el arte del cliente ================= */
   // Usa el dibujo vectorizado (lib/arte-ingenieria.js): la silueta con su agujero se corta y todas las líneas se graban
+  const ingenieriaOpts = (() => { try { return JSON.parse(localStorage.getItem('evergreen-love-studio:ingenieria') || '{}'); } catch (e) { return {}; } })();
   function ingenieriaTemplate(units, sheet) {
-    const d = newDoc(units), A = window.ARTE_INGENIERIA;
+    const d = newDoc(units), A = window.ARTE_INGENIERIA, o = { l1: 'INGENIERÍA', l2: '& CONSTRUCCIÓN', font: 'bebas', logo: true, tools: true, ...ingenieriaOpts };
     if (sheet) d.sheet = { ...sheet };
     d.name = 'Llavero Ingeniería & Construcción';
     d.params = [];
@@ -7998,14 +7999,43 @@
     try {
       const k = 90;   // ancho en mm
       const sc = pts => pts.map(([x, y]) => [x * k, y * k]);
-      const mk = (name, op, loops) => { const o = importObject(name, loops.map(l => ({ closed: true, op, pts: sc(l) })), []); o.op = op; return o; };
-      const corte = mk('Contorno del llavero (corte)', 'corte', [A.cut, A.hole]);
-      const resto = mk('Rollo, marco y plano (grabado)', 'grabado', A.groups.resto);
-      const logo = mk('Logo y nombre de la empresa (grabado)', 'grabado', A.groups.logo);
-      const tools = mk('Escuadra y compás (grabado)', 'grabado', A.groups.tools);
-      d.shapes.push(corte, resto, logo, tools);
+      const mk = (name, op, loops) => { const ob = importObject(name, loops.map(l => ({ closed: true, op, pts: sc(l) })), []); ob.op = op; return ob; };
+      d.shapes.push(mk('Contorno del llavero (corte)', 'corte', [A.cut, A.hole]), mk('Rollo, marco y plano (grabado)', 'grabado', A.groups.resto));
+      if (o.logo) d.shapes.push(mk('Logo de edificios (grabado)', 'grabado', A.groups.edificios));
+      if (o.tools) d.shapes.push(mk('Escuadra y compás (grabado)', 'grabado', A.groups.tools));
+      // El nombre es texto de verdad: se puede cambiar en el panel, y se ajusta al ancho del dibujo original
+      const fmtv = mm => fmt(mm / (units === 'in' ? 25.4 : 1), 4), gf = getFont(o.font);
+      const capRatio = gf ? Math.abs(gf.charToGlyph('H').getBoundingBox().y2) / gf.unitsPerEm : 0.72;
+      [[o.l1, A.text1, 'Línea 1'], [o.l2, A.text2, 'Línea 2']].forEach(([str, b, nm]) => {
+        if (!String(str || '').trim()) return;
+        const x0 = b[0] * k, y0 = b[1] * k, x1 = b[2] * k, y1 = b[3] * k, w1 = measureTextWidth(String(str), 1, o.font) || 1;
+        const size = Math.min((x1 - x0) / w1, (y1 - y0) / Math.max(0.3, capRatio)), w = w1 * size;
+        d.shapes.push({ id: uid(), type: 'text', name: nm + ' del nombre', op: 'grabado', p: { texto: String(str), fuente: o.font, x: fmtv((x0 + x1) / 2 - w / 2), y: fmtv(y1), tam: fmtv(size), rot: '0' } });
+      });
     } finally { doc = old; }
     return d;
+  }
+  // Antes de crear el llavero se pide el nombre de la empresa (queda como texto editable)
+  async function openIngenieriaDialog() {
+    const cur = { l1: 'INGENIERÍA', l2: '& CONSTRUCCIÓN', font: 'bebas', logo: true, tools: true, ...ingenieriaOpts };
+    const dialog = h('dialog', { class: 'batch-dialog', 'aria-label': 'Llavero Ingeniería & Construcción' });
+    const close = () => { dialog.close(); dialog.remove(); };
+    dialog.addEventListener('cancel', e => { e.preventDefault(); close(); });
+    const l1 = h('input', { type: 'text', value: cur.l1 }), l2 = h('input', { type: 'text', value: cur.l2 });
+    const font = h('select', {}, ...FONTS.map(x => h('option', { value: x.id }, x.name))); font.value = cur.font;
+    const mk = (on, label) => { const c = h('input', { type: 'checkbox' }); c.checked = on; return [c, h('label', { class: 'check' }, c, ' ' + label)]; };
+    const [logo, logoL] = mk(cur.logo !== false, 'Con el logo de edificios'), [tools, toolsL] = mk(cur.tools !== false, 'Con la escuadra y el compás');
+    const row = (label, el) => h('label', { class: 'cw-row' }, h('span', {}, label), el);
+    const go = h('button', { class: 'primary' }, 'Crear el llavero');
+    go.onclick = async () => {
+      Object.assign(ingenieriaOpts, { l1: l1.value, l2: l2.value, font: font.value, logo: logo.checked, tools: tools.checked });
+      try { localStorage.setItem('evergreen-love-studio:ingenieria', JSON.stringify(ingenieriaOpts)); } catch (e) { }
+      try { await loadFont(font.value); } catch (e) { }
+      close(); loadTemplate('ingenieria');
+    };
+    dialog.append(h('h2', {}, 'Llavero Ingeniería & Construcción'), h('p', { class: 'tip' }, 'El rollo, el marco y el plano son el arte del dibujo. El nombre de la empresa queda como texto que puedes cambiar cuando quieras (también después, en el panel de la derecha).'),
+      h('div', { class: 'cw-form' }, row('Línea 1 (grande)', l1), row('Línea 2 (más pequeña)', l2), row('Tipografía', font), logoL, toolsL), h('div', { class: 'dialog-actions' }, h('button', { onclick: close }, 'Cancelar'), go));
+    document.body.append(dialog); dialog.showModal();
   }
   const TEMPLATES = {
     ingenieria: ingenieriaTemplate,
@@ -10725,6 +10755,7 @@
   menu.addEventListener('click', e => {
     const b = e.target.closest('[data-template]');
     if (!b || !TEMPLATES[b.dataset.template]) return;
+    if (b.dataset.template === 'ingenieria') { menu.hidden = true; openIngenieriaDialog(); return; }
     if (/^domino-\d$/.test(b.dataset.template)) { menu.hidden = true; openDominoDialog(b.dataset.template); return; }
     loadTemplate(b.dataset.template);
   });
