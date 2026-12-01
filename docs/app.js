@@ -843,7 +843,7 @@
     for (const x of xs) base.holes.push(Array.from({ length: 24 }, (_, i) => [x + (r - k) * Math.cos(i * Math.PI / 12), v + (r - k) * Math.sin(i * Math.PI / 12)]));
   }
 
-  window.__evergreen = { model: id => modelOf(byId(id), true), test: () => ({ doc, byId, allShapes, separateMany, openAssembleDialog, importObject, evaluateParams, evaluateAll, evalCache, loadTemplate, fullRender, setSel: ids => { sel = new Set(ids); }, build3DPieces, v3 }) }; // para pruebas
+  window.__evergreen = { model: id => modelOf(byId(id), true), test: () => ({ doc, byId, allShapes, separateMany, openAssembleDialog, importObject, evaluateParams, evaluateAll, evalCache, loadTemplate, fullRender, setSel: ids => { sel = new Set(ids); }, build3DPieces, v3, traceImageData, grayOf, otsuLevel, splitPieces, loopArea }) }; // para pruebas
   // «Nombres»: etiqueta cada pieza de las cajas (Frente, Atrás, Lado izquierdo…) en el lienzo y en el 3D; solo para ver, no se exporta
   const NAMES_KEY = 'evergreen-love-studio:nombres-piezas';
   const showNames = (() => { try { return localStorage.getItem(NAMES_KEY) !== 'no'; } catch (e) { return true; } })();
@@ -7986,7 +7986,29 @@
     }
     checkpoint(); fullRender();
   }
+  /* ================= Llavero «Ingeniería & Construcción» con el arte del cliente ================= */
+  // Usa el dibujo vectorizado (lib/arte-ingenieria.js): la silueta con su agujero se corta y todas las líneas se graban
+  function ingenieriaTemplate(units, sheet) {
+    const d = newDoc(units), A = window.ARTE_INGENIERIA;
+    if (sheet) d.sheet = { ...sheet };
+    d.name = 'Llavero Ingeniería & Construcción';
+    d.params = [];
+    if (!A) return d;
+    const old = doc; doc = d;
+    try {
+      const k = 90;   // ancho en mm
+      const sc = pts => pts.map(([x, y]) => [x * k, y * k]);
+      const mk = (name, op, loops) => { const o = importObject(name, loops.map(l => ({ closed: true, op, pts: sc(l) })), []); o.op = op; return o; };
+      const corte = mk('Contorno del llavero (corte)', 'corte', [A.cut, A.hole]);
+      const resto = mk('Rollo, marco y plano (grabado)', 'grabado', A.groups.resto);
+      const logo = mk('Logo y nombre de la empresa (grabado)', 'grabado', A.groups.logo);
+      const tools = mk('Escuadra y compás (grabado)', 'grabado', A.groups.tools);
+      d.shapes.push(corte, resto, logo, tools);
+    } finally { doc = old; }
+    return d;
+  }
   const TEMPLATES = {
+    ingenieria: ingenieriaTemplate,
     building: buildingTemplate,
     'domino-4': dominoTallTemplate,
     'domino-1': dominoTemplate(1),
