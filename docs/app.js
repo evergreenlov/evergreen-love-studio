@@ -1675,7 +1675,7 @@
         const cx = len(s, 'x'), cy = len(s, 'y'), r = Math.abs(len(s, 'd')) / 2;
         const n = Math.max(12, segs(r, 2 * Math.PI)), pts = [];
         for (let i = 0; i < n; i++) pts.push([cx + r * Math.cos(i * 2 * Math.PI / n), cy + r * Math.sin(i * 2 * Math.PI / n)]);
-        it.polys.push({ closed: true, pts });
+        it.polys.push({ closed: true, pts, ...(s.p.relleno ? { fill: s.p.relleno } : {}) });
         break;
       }
       case 'polygon': {
@@ -7928,7 +7928,66 @@
     }
     if (last) { sel = new Set([last.id]); checkpoint(); fullRender(); }
   }
+  /* ================= Llavero edificio en 3D (a color) ================= */
+  // Cinco piezas con dedos (frente con argolla, dos costados con ventanas, atrás y base); el diseño va en colores y se ve igual en la vista 3D
+  const BUILDING_COLORS = { fachada: '#ead6b2', madera: '#b8773a', base: '#4a4a4a', vidrio: '#5aa9e6', verde: '#3f8f3f' };
+  function buildingTemplate(units, sheet) {
+    const d = boxTemplate('dedos', units, sheet, 'no'), K = units === 'in' ? 25.4 : 1, f = mm => fmt(mm / K, 4);
+    d.name = 'Llavero edificio en 3D';
+    d.params = [['ancho', tv(44, units)], ['profundo', tv(24, units)], ['alto', tv(76, units)], ['grosor', units === 'in' ? '0.125' : '3'], ['dedo', tv(6, units)], ['kerf', units === 'in' ? '0.004' : '0.1'], ['sep', tv(4, units)]].map(([name, expr]) => ({ name, expr }));
+    const old = doc; doc = d;
+    try {
+      evaluateParams();
+      const box = d.shapes[0], m = modelOf(box, false), placed = boxPlacement(box, m), P = {};
+      for (const [q, [px, py]] of placed) P[q.name] = { x: px, y: py, w: q.w, h: q.h };
+      const col = BUILDING_COLORS;
+      const mkRect = (nm, x, y, w, h2, color, op = 'marcado') => { const s = node('rect', nm, op, { x: f(x), y: f(y), w: f(w), h: f(h2), r: '0', rot: '0', ...(color ? { relleno: color } : {}) }); if (color) s.color = color; return s; };
+      const mkLine = (x1, y1, x2, y2) => node('line', 'Marco', 'marcado', { x: f(x1), y: f(y1), x2: f(x2), y2: f(y2) });
+      const win = (x, y, w, h2, panes, extra) => { const out = [mkRect('Ventana', x, y, w, h2, col.vidrio)]; for (let i = 1; i < panes; i++) out.push(mkLine(x + w * i / panes, y, x + w * i / panes, y + h2)); return out; };
+      const shapes = [];
+      if (P.Frente) {
+        const fp = P.Frente, x0 = fp.x + 7, ww = fp.w - 14, rowH = 8, step = 12, y0 = fp.y + 10;
+        for (let i = 0; i < 4; i++) shapes.push(...win(x0, y0 + i * step, ww, rowH, 4));
+        // entrada: puerta de dos hojas con una ventana a cada lado, y las plantas
+        const dy = fp.y + fp.h - 20;
+        shapes.push(mkRect('Marco de la puerta', x0 + ww * 0.22, dy - 1.5, ww * 0.56, 17, '#3a3a3a'), ...win(x0 + ww * 0.25, dy, ww * 0.5, 15.5, 2));
+        shapes.push(...win(x0, dy + 1, ww * 0.17, 13, 1), ...win(x0 + ww * 0.83, dy + 1, ww * 0.17, 13, 1));
+        for (const cx of [fp.x + 8, fp.x + fp.w - 8]) { const c = node('circle', 'Planta', 'marcado', { x: f(cx), y: f(fp.y + fp.h - 8.5), d: f(7), rot: '0', relleno: col.verde }); c.color = col.verde; shapes.push(c); }
+      }
+      for (const nm of ['Lado izquierdo', 'Lado derecho']) if (P[nm]) { const sp = P[nm], wx = sp.x + (sp.w - 8) / 2; for (let i = 0; i < 4; i++) shapes.push(mkRect('Ventana', wx, sp.y + 9 + i * 15, 8, 11, col.vidrio)); }
+      d.shapes.push(...shapes);
+    } finally { doc = old; }
+    return d;
+  }
+  // Al armar: se separa en piezas, se les da su color y se le pone la argolla (con agujero) al frente
+  function buildingFinish() {
+    const box = doc.shapes.find(x => x.type === 'box');
+    if (!box || !CL) return;
+    separateMany([box]);
+    evaluateParams(); evaluateAll();
+    const colorOf = nm => /Frente$/.test(nm) || /Atr/.test(nm) ? BUILDING_COLORS.fachada : /Lado/.test(nm) ? BUILDING_COLORS.madera : /Base/.test(nm) ? BUILDING_COLORS.base : null;
+    for (const x of allShapes().filter(x => x.type === 'import' && x.asm && x.from)) { const c = colorOf(x.asm.name || ''); if (c) x.color = c; }
+    const front = allShapes().find(x => x.type === 'import' && x.asm && x.asm.name === 'Frente');
+    const r = front && evalCache.get(front.id);
+    if (r && r.bbox) {
+      const b = r.bbox, R = Math.min(8, b.w * 0.2), ey = b.y - R * 0.45, ex = b.x + b.w / 2, circ = (rr, n = 48) => Array.from({ length: n }, (_, i) => [ex + rr * Math.cos(i * 2 * Math.PI / n), ey + rr * Math.sin(i * 2 * Math.PI / n)]);
+      const outline = r.items.flatMap(it => it.polys.filter(p => p.closed)).sort((p, q) => q.pts.length - p.pts.length)[0];
+      if (outline) {
+        const withEar = fromC(booleanOp('unir', [normalize(toC([outline])), normalize(toC([{ closed: true, pts: circ(R) }]))]));
+        const cut = withEar.length ? fromC(booleanOp('restar', [normalize(toC(withEar)), normalize(toC([{ closed: true, pts: circ(R * 0.42) }]))])) : [];
+        if (cut.length) {
+          const o = importObject(front.name, cut.map(pl => ({ closed: true, op: 'corte', pts: pl.pts })), []);
+          o.from = front.from; o.asm = JSON.parse(JSON.stringify(front.asm)); o.color = front.color;
+          const up = b.y - Math.min(...cut.flatMap(pl => pl.pts.map(q => q[1])));           // cuánto sobresale la argolla por arriba
+          if (o.asm.ax) o.asm.ax.o = o.asm.ax.o.map((c, i) => c - o.asm.ax.ev[i] * up);
+          const list = listOf(front.id); list.splice(list.indexOf(front), 1, o);
+        }
+      }
+    }
+    checkpoint(); fullRender();
+  }
   const TEMPLATES = {
+    building: buildingTemplate,
     'domino-4': dominoTallTemplate,
     'domino-1': dominoTemplate(1),
     'domino-2': dominoTemplate(2),
@@ -8082,7 +8141,7 @@
           }
         }
       }
-      items.push({ x, outer, holes, engr, w, hh, cover: /Cubierta/.test(x.asm.name || '') });
+      items.push({ x, outer, holes, engr, w, hh, cover: /Cubierta/.test(x.asm.name || ''), pcolor: /^#[0-9a-f]{6}$/i.test(x.color || '') ? x.color : null });
     }
     if (!info || !items.length) { $('#view3dMsg').hidden = false; $('#view3dMsg').textContent = 'Ya no quedan piezas de esa caja. Usa «Volver a la caja con parámetros» o Deshacer.'; return; }
     $('#view3dMsg').hidden = true;
@@ -8091,7 +8150,7 @@
       v3.group.remove(c);
     }
     const k = kN ? kSum / kN : 1, pv = [info.W / 2, info.H / 2, info.D / 2];
-    for (const { x, outer, holes, engr, w: pw, hh: ph, cover } of items) {
+    for (const { x, outer, holes, engr, w: pw, hh: ph, cover, pcolor } of items) {
       const ax = x.asm.ax, o = [0, 1, 2].map(i => pv[i] + k * (ax.o[i] - pv[i])); // las posiciones crecen o se encogen con las piezas
       const shape = new T.Shape(outer.map(([u, v]) => new T.Vector2(u, v)));
       for (const hl of holes) shape.holes.push(new T.Path(hl.map(([u, v]) => new T.Vector2(u, v))));
@@ -8103,7 +8162,7 @@
         0, 0, 0, 1);
       const holder = new T.Group();
       holder.userData.out = ax.out;
-      const mesh = new T.Mesh(geo, new T.MeshStandardMaterial({ color: cover ? pickCover(0xa9743f) : pickWood(0xdcb887), roughness: 0.85, metalness: 0, side: T.DoubleSide }));
+      const mesh = new T.Mesh(geo, new T.MeshStandardMaterial({ color: pcolor ? parseInt(pcolor.slice(1), 16) : cover ? pickCover(0xa9743f) : pickWood(0xdcb887), roughness: 0.85, metalness: 0, side: T.DoubleSide }));
       const edges = new T.LineSegments(new T.EdgesGeometry(geo, 20), new T.LineBasicMaterial({ color: 0x6b4a2b }));
       const parts = [mesh, edges];
       if (engr && engr.length) {
@@ -8409,7 +8468,7 @@
       // Figuras con «relleno» (fichas de dominó): se pintan de marfil con un borde fino y los puntos oscuros van encima
       // Lo «marcado» (línea de score) se dibuja solo como línea, no como relleno oscuro
       const white = closed.filter(pl => pl.fill), dark = closed.filter(pl => !pl.fill && !pl.line), scored = closed.filter(pl => pl.line && !pl.fill);
-      if (white.length) { ctx.save(); ctx.fillStyle = '#f7f1e2'; ctx.strokeStyle = 'rgba(58, 32, 14, 0.9)'; ctx.lineWidth = 0.4; trace(white); ctx.fill('evenodd'); ctx.stroke(); ctx.restore(); }
+      for (const pl of white) { ctx.save(); ctx.fillStyle = pl.fill === 'blanco' ? '#f7f1e2' : pl.fill; ctx.strokeStyle = 'rgba(58, 32, 14, 0.9)'; ctx.lineWidth = 0.4; trace([pl]); ctx.fill('evenodd'); ctx.stroke(); ctx.restore(); }
       if (dark.length) { trace(dark); ctx.fill('evenodd'); }
       if (scored.length) { trace(scored); ctx.lineWidth = 0.3; ctx.stroke(); }
       if (open.length) { trace(open); ctx.lineWidth = 0.3; ctx.stroke(); }
@@ -10617,6 +10676,7 @@
     doc = TEMPLATES[key](doc.units, doc.sheet);
     doc.template = key; delete doc.userTpl;
     sel.clear(); checkpoint(); fullRender(); fitView();
+    if (key === 'building') { try { buildingFinish(); const pc = allShapes().find(x => x.type === 'import' && x.asm && x.from); if (pc) { open3D(pc.from.gid); setCam3D('home'); } } catch (e) { console.error(e); } }
     if (key === 'domino-4') { try { dominoTallFinish(); const pc = allShapes().find(x => x.type === 'import' && x.asm && x.from); if (pc) { open3D(pc.from.gid); setCam3D('home'); } } catch (e) { console.error(e); } }
     if (key === 'domino-3') { try { dominoWaveFront(); const pc = allShapes().find(x => x.type === 'import' && x.asm && x.from); if (pc) { open3D(pc.from.gid); setCam3D('home'); } } catch (e) { console.error(e); } }
     const solid = doc.shapes.find(x => ['box', 'taper', 'cone', 'basket', 'planter'].includes(x.type));
