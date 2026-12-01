@@ -7945,16 +7945,19 @@
       const mkLine = (x1, y1, x2, y2) => node('line', 'Marco', 'marcado', { x: f(x1), y: f(y1), x2: f(x2), y2: f(y2) });
       const win = (x, y, w, h2, panes, extra) => { const out = [mkRect('Ventana', x, y, w, h2, col.vidrio)]; for (let i = 1; i < panes; i++) out.push(mkLine(x + w * i / panes, y, x + w * i / panes, y + h2)); return out; };
       const shapes = [];
+      // El arte cubre justo el cuerpo de cada pieza (sin contar los dedos, que miden «grosor»): así queda a ras con el resto de la caja
+      const g = 3, rowY = (i, top) => top + g + 3 + i * 12.5, rowH = 9;
       if (P.Frente) {
-        const fp = P.Frente, x0 = fp.x + 7, ww = fp.w - 14, rowH = 8, step = 12, y0 = fp.y + 10;
-        for (let i = 0; i < 4; i++) shapes.push(...win(x0, y0 + i * step, ww, rowH, 4));
+        const fp = P.Frente, ix = fp.x + g, iy = fp.y + g, iw = fp.w - 2 * g, ih = fp.h - 2 * g, x0 = ix + 4.5, ww = iw - 9;
+        shapes.push(mkRect('Columna de madera', ix, iy, 4.5, ih, col.madera), mkRect('Columna de madera', ix + iw - 4.5, iy, 4.5, ih, col.madera));
+        for (let i = 0; i < 4; i++) shapes.push(...win(x0, rowY(i, fp.y), ww, rowH, 4));
         // entrada: puerta de dos hojas con una ventana a cada lado, y las plantas
-        const dy = fp.y + fp.h - 20;
-        shapes.push(mkRect('Marco de la puerta', x0 + ww * 0.22, dy - 1.5, ww * 0.56, 17, '#3a3a3a'), ...win(x0 + ww * 0.25, dy, ww * 0.5, 15.5, 2));
-        shapes.push(...win(x0, dy + 1, ww * 0.17, 13, 1), ...win(x0 + ww * 0.83, dy + 1, ww * 0.17, 13, 1));
-        for (const cx of [fp.x + 8, fp.x + fp.w - 8]) { const c = node('circle', 'Planta', 'marcado', { x: f(cx), y: f(fp.y + fp.h - 8.5), d: f(7), rot: '0', relleno: col.verde }); c.color = col.verde; shapes.push(c); }
+        const dh = 16, dy = iy + ih - dh - 1;
+        shapes.push(mkRect('Marco de la puerta', x0 + ww * 0.22, dy - 1.5, ww * 0.56, dh + 1.5, '#3a3a3a'), ...win(x0 + ww * 0.25, dy, ww * 0.5, dh - 0.5, 2));
+        shapes.push(...win(x0, dy + 1, ww * 0.17, dh - 3, 1), ...win(x0 + ww * 0.83, dy + 1, ww * 0.17, dh - 3, 1));
+        for (const cx of [ix + 5.5, ix + iw - 5.5]) { const c = node('circle', 'Planta', 'marcado', { x: f(cx), y: f(iy + ih - 3.5), d: f(6), rot: '0', relleno: col.verde }); c.color = col.verde; shapes.push(c); }
       }
-      for (const nm of ['Lado izquierdo', 'Lado derecho']) if (P[nm]) { const sp = P[nm], wx = sp.x + (sp.w - 8) / 2; for (let i = 0; i < 4; i++) shapes.push(mkRect('Ventana', wx, sp.y + 9 + i * 15, 8, 11, col.vidrio)); }
+      for (const nm of ['Lado izquierdo', 'Lado derecho']) if (P[nm]) { const sp = P[nm], wx = sp.x + (sp.w - 10) / 2; for (let i = 0; i < 4; i++) shapes.push(mkRect('Ventana', wx, rowY(i, sp.y), 10, rowH, col.vidrio)); }
       d.shapes.push(...shapes);
     } finally { doc = old; }
     return d;
