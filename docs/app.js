@@ -7990,7 +7990,7 @@
   // Usa el dibujo vectorizado (lib/arte-ingenieria.js): la silueta con su agujero se corta y todas las líneas se graban
   const ingenieriaOpts = (() => { try { return JSON.parse(localStorage.getItem('evergreen-love-studio:ingenieria') || '{}'); } catch (e) { return {}; } })();
   function ingenieriaTemplate(units, sheet) {
-    const d = newDoc(units), A = window.ARTE_INGENIERIA, o = { l1: 'INGENIERÍA', l2: '& CONSTRUCCIÓN', font: 'bebas', logo: true, tools: true, ...ingenieriaOpts };
+    const d = newDoc(units), A = window.ARTE_INGENIERIA, o = { l1: 'INGENIERÍA', l2: '& CONSTRUCCIÓN', font: 'bebas', logo: true, tools: true, tel: '', mail: '', ...ingenieriaOpts };
     if (sheet) d.sheet = { ...sheet };
     d.name = 'Llavero Ingeniería & Construcción';
     d.params = [];
@@ -8012,29 +8012,35 @@
         const size = Math.min((x1 - x0) / w1, (y1 - y0) / Math.max(0.3, capRatio)), w = w1 * size;
         d.shapes.push({ id: uid(), type: 'text', name: nm + ' del nombre', op: 'grabado', p: { texto: String(str), fuente: o.font, x: fmtv((x0 + x1) / 2 - w / 2), y: fmtv(y1), tam: fmtv(size), rot: '0' } });
       });
+      // Contacto: una línea bajo el plano, entre el marco de abajo y las medidas (teléfono y correo)
+      const contact = [o.tel, o.mail].map(t => String(t || '').trim()).filter(Boolean).join('   |   ');
+      if (contact) {
+        const cx0 = 0.232 * k, cx1 = 0.665 * k, cy1 = 0.6215 * k, maxH = 0.0185 * k, w1 = measureTextWidth(contact, 1, o.font) || 1, size = Math.min((cx1 - cx0) / w1, maxH / Math.max(0.3, capRatio));
+        d.shapes.push({ id: uid(), type: 'text', name: 'Teléfono y correo', op: 'grabado', p: { texto: contact, fuente: o.font, x: fmtv((cx0 + cx1) / 2 - w1 * size / 2), y: fmtv(cy1), tam: fmtv(size), rot: '0' } });
+      }
     } finally { doc = old; }
     return d;
   }
   // Antes de crear el llavero se pide el nombre de la empresa (queda como texto editable)
   async function openIngenieriaDialog() {
-    const cur = { l1: 'INGENIERÍA', l2: '& CONSTRUCCIÓN', font: 'bebas', logo: true, tools: true, ...ingenieriaOpts };
+    const cur = { l1: 'INGENIERÍA', l2: '& CONSTRUCCIÓN', font: 'bebas', logo: true, tools: true, tel: '', mail: '', ...ingenieriaOpts };
     const dialog = h('dialog', { class: 'batch-dialog', 'aria-label': 'Llavero Ingeniería & Construcción' });
     const close = () => { dialog.close(); dialog.remove(); };
     dialog.addEventListener('cancel', e => { e.preventDefault(); close(); });
-    const l1 = h('input', { type: 'text', value: cur.l1 }), l2 = h('input', { type: 'text', value: cur.l2 });
+    const l1 = h('input', { type: 'text', value: cur.l1 }), l2 = h('input', { type: 'text', value: cur.l2 }), tel = h('input', { type: 'text', value: cur.tel, placeholder: 'Ej.: 787-555-1234' }), mail = h('input', { type: 'text', value: cur.mail, placeholder: 'Ej.: info@empresa.com' });
     const font = h('select', {}, ...FONTS.map(x => h('option', { value: x.id }, x.name))); font.value = cur.font;
     const mk = (on, label) => { const c = h('input', { type: 'checkbox' }); c.checked = on; return [c, h('label', { class: 'check' }, c, ' ' + label)]; };
     const [logo, logoL] = mk(cur.logo !== false, 'Con el logo de edificios'), [tools, toolsL] = mk(cur.tools !== false, 'Con la escuadra y el compás');
     const row = (label, el) => h('label', { class: 'cw-row' }, h('span', {}, label), el);
     const go = h('button', { class: 'primary' }, 'Crear el llavero');
     go.onclick = async () => {
-      Object.assign(ingenieriaOpts, { l1: l1.value, l2: l2.value, font: font.value, logo: logo.checked, tools: tools.checked });
+      Object.assign(ingenieriaOpts, { l1: l1.value, l2: l2.value, font: font.value, logo: logo.checked, tools: tools.checked, tel: tel.value, mail: mail.value });
       try { localStorage.setItem('evergreen-love-studio:ingenieria', JSON.stringify(ingenieriaOpts)); } catch (e) { }
       try { await loadFont(font.value); } catch (e) { }
       close(); loadTemplate('ingenieria');
     };
     dialog.append(h('h2', {}, 'Llavero Ingeniería & Construcción'), h('p', { class: 'tip' }, 'El rollo, el marco y el plano son el arte del dibujo. El nombre de la empresa queda como texto que puedes cambiar cuando quieras (también después, en el panel de la derecha).'),
-      h('div', { class: 'cw-form' }, row('Línea 1 (grande)', l1), row('Línea 2 (más pequeña)', l2), row('Tipografía', font), logoL, toolsL), h('div', { class: 'dialog-actions' }, h('button', { onclick: close }, 'Cancelar'), go));
+      h('div', { class: 'cw-form' }, row('Línea 1 (grande)', l1), row('Línea 2 (más pequeña)', l2), row('Tipografía', font), row('Teléfono (opcional)', tel), row('Correo electrónico (opcional)', mail), logoL, toolsL), h('div', { class: 'dialog-actions' }, h('button', { onclick: close }, 'Cancelar'), go));
     document.body.append(dialog); dialog.showModal();
   }
   const TEMPLATES = {
