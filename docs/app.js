@@ -7932,7 +7932,7 @@
   // Cinco piezas con dedos (frente con argolla, dos costados con ventanas, atrás y base); el diseño va en colores y se ve igual en la vista 3D
   const BUILDING_COLORS = { fachada: '#ead6b2', madera: '#b8773a', base: '#4a4a4a', vidrio: '#5aa9e6', verde: '#3f8f3f' };
   function buildingTemplate(units, sheet) {
-    const d = boxTemplate('dedos', units, sheet, 'no'), K = units === 'in' ? 25.4 : 1, f = mm => fmt(mm / K, 4);
+    const d = boxTemplate('dedos', units, sheet, 'si'), K = units === 'in' ? 25.4 : 1, f = mm => fmt(mm / K, 4);
     d.name = 'Llavero edificio en 3D';
     d.params = [['ancho', tv(44, units)], ['profundo', tv(24, units)], ['alto', tv(76, units)], ['grosor', units === 'in' ? '0.125' : '3'], ['dedo', tv(6, units)], ['kerf', units === 'in' ? '0.004' : '0.1'], ['sep', tv(4, units)]].map(([name, expr]) => ({ name, expr }));
     const old = doc; doc = d;
@@ -7965,7 +7965,7 @@
     if (!box || !CL) return;
     separateMany([box]);
     evaluateParams(); evaluateAll();
-    const colorOf = nm => /Frente$/.test(nm) || /Atr/.test(nm) ? BUILDING_COLORS.fachada : /Lado/.test(nm) ? BUILDING_COLORS.madera : /Base/.test(nm) ? BUILDING_COLORS.base : null;
+    const colorOf = nm => /Frente$/.test(nm) || /Atr/.test(nm) ? BUILDING_COLORS.fachada : /Lado/.test(nm) ? BUILDING_COLORS.madera : /Base/.test(nm) || /^Tapa/.test(nm) ? BUILDING_COLORS.base : null;
     for (const x of allShapes().filter(x => x.type === 'import' && x.asm && x.from)) { const c = colorOf(x.asm.name || ''); if (c) x.color = c; }
     const front = allShapes().find(x => x.type === 'import' && x.asm && x.asm.name === 'Frente');
     const r = front && evalCache.get(front.id);
