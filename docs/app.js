@@ -9723,17 +9723,65 @@
     const rect = (nm, op, x, y, w, h2, rr) => ({ id: uid(), type: 'rect', name: nm, op, p: { x: f(ox + x), y: f(oy + y), w: f(w), h: f(h2), r: f(rr), rot: '0' } });
     const circ = (nm, op, x, y, d) => ({ id: uid(), type: 'circle', name: nm, op, p: { x: f(ox + x), y: f(oy + y), d: f(d), rot: '0' } });
     const grp = (nm, op, mode, kids) => ({ id: uid(), type: 'group', name: nm, op, p: { mode, x: '0', y: '0', rot: '0' }, children: kids });
-    const body = grp('Contorno', 'corte', 'unir', [rect('Placa', 'corte', 0, 0, W, H, r), circ('Argolla', 'corte', hole[0], hole[1], earD)]);
-    out.push(grp('Llavero ' + (o.name || 'cliente'), 'corte', 'restar', [body, circ('Agujero', 'corte', hole[0], hole[1], o.holeD)]));
-    if (o.frame) { const g = Math.max(2, m * 0.45); out.push(rect('Marco', 'marcado', g, g, W - 2 * g, H - 2 * g, Math.max(0, r - g))); }
+    const roll = o.shape === 'rollo', rollW = roll ? Math.min(H * 0.34, W * 0.3) : 0, px0 = roll ? rollW * 0.62 : 0, pw = W - px0;
+    if (roll) { hole[0] = o.hole === 'izq' ? px0 + pw * 0.2 : o.hole === 'der' ? px0 + pw * 0.8 : px0 + pw / 2; hole[1] = -earD * 0.22; }
+    const bodyKids = roll
+      ? [rect('Papel', 'corte', px0, 0, pw, H, Math.min(o.r, 8)), rect('Rollo', 'corte', 0, -H * 0.02, rollW, H * 0.9, rollW / 2), circ('Vuelta del rollo', 'corte', rollW * 0.5, H - rollW * 0.5, rollW * 1.22), circ('Argolla', 'corte', hole[0], hole[1], earD)]
+      : [rect('Placa', 'corte', 0, 0, W, H, r), circ('Argolla', 'corte', hole[0], hole[1], earD)];
+    out.push(grp('Llavero ' + (o.name || 'cliente'), 'corte', 'restar', [grp('Contorno', 'corte', 'unir', bodyKids), circ('Agujero', 'corte', hole[0], hole[1], o.holeD)]));
+    if (roll) {
+      // el rollo: línea de brillo, contorno interior y la espiral de la vuelta (todo marcado)
+      const g1 = Math.max(1.6, rollW * 0.12);
+      out.push(rect('Contorno del rollo', 'marcado', g1, g1 * 1.4, rollW - 2 * g1, H * 0.9 - 3 * g1, Math.max(0, rollW / 2 - g1)), { id: uid(), type: 'line', name: 'Brillo del rollo', op: 'marcado', p: { x: f(ox + rollW * 0.3), y: f(oy + rollW * 0.7), x2: f(ox + rollW * 0.3), y2: f(oy + H * 0.62) } },
+        circ('Espiral 1', 'marcado', rollW * 0.5, H - rollW * 0.5, rollW * 0.92), circ('Espiral 2', 'marcado', rollW * 0.5, H - rollW * 0.5, rollW * 0.6), circ('Espiral 3', 'marcado', rollW * 0.5, H - rollW * 0.5, rollW * 0.28));
+    }
+    if (o.frame) { const g = Math.max(2, m * 0.45); if (roll) out.push(rect('Marco', 'marcado', px0 + g, g, pw - 2 * g, H - 2 * g, 5)); else out.push(rect('Marco', 'marcado', g, g, W - 2 * g, H - 2 * g, Math.max(0, r - g))); }
+    // Plano de arquitectura con líneas de cota (marcado): paredes dobles, tabiques, puertas y medidas
+    const planPolysMM = (zx, zy, zw, zh) => {
+      const a = zx + 7, b = zx + zw, c = zy + 5, d = zy + zh - 6, L = [], rc = (x, y, w, h) => ({ closed: true, op: 'marcado', pts: [[x, y], [x + w, y], [x + w, y + h], [x, y + h]] });
+      const ln = (x1, y1, x2, y2) => L.push({ closed: false, op: 'marcado', pts: [[x1, y1], [x2, y2]] });
+      const sw = Math.min(b - a, d - c) * 0.025 + 0.4, W2 = b - a, H2 = d - c;
+      L.push(rc(a, c, W2, H2), rc(a + sw, c + sw, W2 - 2 * sw, H2 - 2 * sw));
+      const vx1 = a + W2 * 0.34, vx2 = a + W2 * 0.66, hy = c + H2 * 0.56;
+      ln(vx1, c, vx1, c + H2 * 0.5); ln(vx1 + sw, c, vx1 + sw, c + H2 * 0.5);
+      ln(vx2, c, vx2, c + H2 * 0.4); ln(vx2 + sw, c, vx2 + sw, c + H2 * 0.4);
+      ln(vx1 - W2 * 0.12, c + H2 * 0.5, vx1 + W2 * 0.05, c + H2 * 0.5); ln(a, hy, a + W2 * 0.55, hy); ln(a, hy + sw, a + W2 * 0.55, hy + sw);
+      ln(a + W2 * 0.55, hy, a + W2 * 0.55, d); ln(a + W2 * 0.55 + sw, hy, a + W2 * 0.55 + sw, d); ln(a + W2 * 0.55, hy, b, hy);
+      // puertas: arcos
+      const arc = (cx, cy, rr, a0, a1) => { const pts = []; for (let i = 0; i <= 10; i++) { const t = a0 + (a1 - a0) * i / 10; pts.push([cx + rr * Math.cos(t), cy + rr * Math.sin(t)]); } L.push({ closed: false, op: 'marcado', pts }); };
+      const dr = Math.min(W2, H2) * 0.1; arc(vx1 + W2 * 0.02, c + H2 * 0.5, dr, -Math.PI / 2, 0); arc(a + W2 * 0.3, hy, dr, Math.PI / 2, Math.PI); arc(a + W2 * 0.78, hy, dr, 0, Math.PI / 2);
+      // cotas: arriba y a la izquierda, con marcas en los extremos y en las divisiones
+      const dy = c - 2.6, dx = a - 3.2, t = 1.1;
+      ln(a, dy, b, dy); for (const x of [a, vx1, vx2, b]) ln(x, dy - t, x, dy + t);
+      ln(dx, c, dx, d); for (const y of [c, hy, d]) ln(dx - t, y, dx + t, y);
+      ln(a, d + 3, b, d + 3); for (const x of [a, a + W2 * 0.55, b]) ln(x, d + 3 - t, x, d + 3 + t);
+      out.push(importObject('Plano de arquitectura', L.map(pl => ({ ...pl, pts: pl.pts.map(([x, y]) => [ox + x, oy + y]) })), []));
+    };
+    // Escuadra y compás (decoración), grabados como líneas
+    const toolsShapes = (zx, zy, zw, zh) => {
+      const L = [], tw = Math.min(zw * 0.55, zh * 1.4), th = Math.min(zh, tw * 0.85);
+      const tx = zx + zw - tw, ty = zy + zh - th;
+      L.push({ closed: true, op: 'marcado', pts: [[tx, ty + th], [tx + tw, ty], [tx + tw, ty + th]] }, { closed: true, op: 'marcado', pts: [[tx + tw * 0.45, ty + th * 0.92], [tx + tw * 0.86, ty + th * 0.4], [tx + tw * 0.86, ty + th * 0.92]] });
+      const cx = zx + zw * 0.18, cy = zy;
+      L.push({ closed: false, op: 'marcado', pts: [[cx, cy], [cx - zw * 0.12, cy + zh]] }, { closed: false, op: 'marcado', pts: [[cx, cy], [cx + zw * 0.1, cy + zh]] }, { closed: false, op: 'marcado', pts: [[cx - zw * 0.04, cy + zh * 0.42], [cx + zw * 0.045, cy + zh * 0.42]] });
+      out.push(importObject('Escuadra y compás', L.map(pl => ({ ...pl, pts: pl.pts.map(([x, y]) => [ox + x, oy + y]) })), []));
+    };
     // zonas
     const hasText = !!(o.name.trim() || o.tag.trim());
     let lz = { x: m, y: m, w: W - 2 * m, h: H - 2 * m }, tz = null;
-    if (hasText && logo && o.layout !== 'logo') {
+    if (roll) {
+      // rollo de plano: a la izquierda el plano con medidas, a la derecha el logo y el nombre
+      const gx = px0 + Math.max(3, m * 0.9), gw = pw - 2 * Math.max(3, m * 0.9), planW = o.plan ? gw * 0.54 : 0, rx = gx + planW + (o.plan ? gw * 0.04 : 0), rw = gw - planW - (o.plan ? gw * 0.04 : 0);
+      if (o.plan) planPolysMM(gx, Math.max(3, m * 0.9), planW, H - 2 * Math.max(3, m * 0.9));
+      const ry = Math.max(3, m * 0.9), rh = H - 2 * ry;
+      if (logo && hasText) { lz = { x: rx, y: ry, w: rw, h: rh * 0.42 }; tz = { x: rx, y: ry + rh * 0.44, w: rw, h: rh * 0.38 }; }
+      else if (logo) lz = { x: rx, y: ry, w: rw, h: rh }; else if (hasText) tz = { x: rx, y: ry, w: rw, h: rh };
+      if (o.tools) toolsShapes(rx, ry + rh * 0.84, rw, rh * 0.16);
+    } else if (hasText && logo && o.layout !== 'logo') {
       if (o.layout === 'arriba') { const lh = (H - 2 * m) * 0.6; lz = { x: m, y: m, w: W - 2 * m, h: lh }; tz = { x: m, y: m + lh, w: W - 2 * m, h: H - 2 * m - lh }; }
       else { const lw = (W - 2 * m) * 0.42; if (o.layout === 'izq') { lz = { x: m, y: m, w: lw, h: H - 2 * m }; tz = { x: m + lw + m * 0.6, y: m, w: W - 2 * m - lw - m * 0.6, h: H - 2 * m }; } else { lz = { x: W - m - lw, y: m, w: lw, h: H - 2 * m }; tz = { x: m, y: m, w: W - 2 * m - lw - m * 0.6, h: H - 2 * m }; } }
     } else if (hasText) tz = { x: m, y: m, w: W - 2 * m, h: H - 2 * m };
-    if (o.layout === 'logo' && logo) tz = null;
+    if (o.layout === 'logo' && logo && !roll) tz = null;
     const logoOut = [];
     if (logo) {
       const sc = Math.min(lz.w / logo.w, lz.h / logo.h) * o.logoScale, lw2 = logo.w * sc, lh2 = logo.h * sc, lx = lz.x + (lz.w - lw2) / 2, ly = lz.y + (lz.h - lh2) / 2;
@@ -9773,9 +9821,11 @@
     const mmv = (k, d) => saved[k + 'Mm'] !== undefined ? fmt(saved[k + 'Mm'] / unitMM, 3) : (isInch() ? fmt(d / 25.4, 3) : String(d));
     const numIn = (k, d) => h('input', { type: 'number', step: 'any', min: '0', value: mmv(k, d) });
     const name = h('input', { type: 'text', value: saved.name !== undefined ? saved.name : 'Ingeniería & Construcción' }), tag = h('input', { type: 'text', value: saved.tag || '' });
-    const wI = numIn('w', 70), hI = numIn('h', 40), rI = numIn('r', 6), holeI = numIn('holeD', 5);
+    const wI = numIn('w', 90), hI = numIn('h', 55), rI = numIn('r', 6), holeI = numIn('holeD', 5);
     const sel = (opts, cur) => { const e = h('select', {}, ...opts.map(([v, t]) => h('option', { value: v }, t))); e.value = cur; return e; };
-    const shape = sel([['rect', 'Rectángulo redondeado'], ['pill', 'Píldora (extremos redondos)']], saved.shape || 'rect');
+    const shape = sel([['rollo', 'Rollo de plano (con plano y medidas)'], ['rect', 'Rectángulo redondeado'], ['pill', 'Píldora (extremos redondos)']], saved.shape || 'rollo');
+    const mkChk = (on, label) => { const c = h('input', { type: 'checkbox' }); c.checked = on; return [c, h('label', { class: 'check' }, c, ' ' + label)]; };
+    const [planC, planL] = mkChk(saved.plan !== false, 'Plano de arquitectura con medidas (solo en el rollo)'), [toolsC, toolsL] = mkChk(saved.tools !== false, 'Escuadra y compás (solo en el rollo)');
     const layout = sel([['izq', 'Logo a la izquierda, texto a la derecha'], ['der', 'Logo a la derecha, texto a la izquierda'], ['arriba', 'Logo arriba, texto abajo'], ['logo', 'Solo el logo']], saved.layout || 'izq');
     const holeSel = sel([['arriba', 'Agujero arriba (centro)'], ['izq', 'Agujero a la izquierda'], ['der', 'Agujero a la derecha']], saved.hole || 'arriba');
     const font = h('select', {}, ...FONTS.map(x => h('option', { value: x.id }, x.name))); font.value = saved.font || 'montserrat';
@@ -9789,7 +9839,7 @@
     const prev = h('div', { class: 'cw-preview dm-preview kc-prev', title: 'Arrastra aquí el logo, o pégalo con Cmd+V' });
     let vecLevel = saved.vecLevel || null, vecInvert = false, logoCache = null;
     const status = h('p', { class: 'tip', role: 'status' }, 'Todavía no hay logo: elige un archivo (PNG, JPG o SVG), arrástralo a esta ventana o pégalo con Cmd+V.');
-    const opts = () => ({ name: name.value, tag: tag.value, w: Math.max(20, (parseFloat(wI.value) || 0) * unitMM), h: Math.max(15, (parseFloat(hI.value) || 0) * unitMM), r: Math.max(0, (parseFloat(rI.value) || 0) * unitMM), holeD: Math.max(1.5, (parseFloat(holeI.value) || 0) * unitMM), ringW: 3, shape: shape.value, layout: layout.value, hole: holeSel.value, font: font.value, frame: frame.checked, logoScale: scaleR.inp.value / 100 });
+    const opts = () => ({ name: name.value, tag: tag.value, w: Math.max(20, (parseFloat(wI.value) || 0) * unitMM), h: Math.max(15, (parseFloat(hI.value) || 0) * unitMM), r: Math.max(0, (parseFloat(rI.value) || 0) * unitMM), holeD: Math.max(1.5, (parseFloat(holeI.value) || 0) * unitMM), ringW: 3, shape: shape.value, layout: layout.value, hole: holeSel.value, font: font.value, frame: frame.checked, plan: planC.checked, tools: toolsC.checked, logoScale: scaleR.inp.value / 100 });
     const buildLogo = () => {
       if (logoState.kind === 'svg') return logoState.vec ? { kind: 'vector', w: logoState.vec.w, h: logoState.vec.h, polys: logoState.vec.polys } : null;
       if (!logoState.src) return null;
@@ -9812,7 +9862,7 @@
         const r = evalShape(s); if (!r || !r.bbox) { continue; }
         x0 = Math.min(x0, r.bbox.x); y0 = Math.min(y0, r.bbox.y); x1 = Math.max(x1, r.bbox.x + r.bbox.w); y1 = Math.max(y1, r.bbox.y + r.bbox.h);
         for (const it of r.items) {
-          for (const p of it.polys) if (p.closed) (it.op === 'corte' ? cut : it.op === 'marcado' ? marks : eng).push('M' + p.pts.map(q => q[0].toFixed(2) + ' ' + q[1].toFixed(2)).join('L') + 'Z');
+          for (const p of it.polys) { const d = 'M' + p.pts.map(q => q[0].toFixed(2) + ' ' + q[1].toFixed(2)).join('L') + (p.closed ? 'Z' : ''); if (!p.closed) marks.push(d); else (it.op === 'corte' ? cut : it.op === 'marcado' ? marks : eng).push(d); }
           for (const g of it.images || []) img.push(`<image href="${g.href}" x="${g.x}" y="${g.y}" width="${g.w}" height="${g.h}"/>`);
         }
       }
@@ -9845,13 +9895,15 @@
     dialog.addEventListener('paste', e => { const f2 = [...(e.clipboardData && e.clipboardData.files || [])].find(x => /^image\//.test(x.type)); if (f2) { e.preventDefault(); setLogoFile(f2); } });
     for (const t of ['dragover', 'drop']) prev.addEventListener(t, e => { e.preventDefault(); if (t === 'drop') setLogoFile(e.dataTransfer.files[0]); });
     const row = (label, el) => h('label', { class: 'cw-row' }, h('span', {}, label), el);
-    for (const el of [name, tag, wI, hI, rI, holeI, shape, layout, holeSel, font, frame, logoMode]) el.addEventListener('input', later);
+    for (const el of [name, tag, wI, hI, rI, holeI, shape, layout, holeSel, font, frame, logoMode, planC, toolsC]) el.addEventListener('input', later);
+    // al elegir el rollo se propone un tamaño más grande, para que quepan el plano, el logo y el texto
+    shape.addEventListener('change', () => { if (shape.value === 'rollo' && (parseFloat(wI.value) || 0) * unitMM < 85) { wI.value = fmt(90 / unitMM, 3); hI.value = fmt(55 / unitMM, 3); later(); } });
     const go = h('button', { class: 'primary' }, 'Crear el llavero');
     go.onclick = async () => {
       const o = opts();
       try { await loadFont(o.font); } catch (e) { }
       refresh();
-      try { localStorage.setItem('evergreen-love-studio:llavero-logo', JSON.stringify({ name: name.value, tag: tag.value, wMm: o.w, hMm: o.h, rMm: o.r, holeDMm: o.holeD, shape: o.shape, layout: o.layout, hole: o.hole, font: o.font, frame: o.frame, logoScale: Math.round(o.logoScale * 100), logoMode: logoMode.value, adj })); } catch (e) { }
+      try { localStorage.setItem('evergreen-love-studio:llavero-logo', JSON.stringify({ name: name.value, tag: tag.value, wMm: o.w, hMm: o.h, rMm: o.r, holeDMm: o.holeD, shape: o.shape, layout: o.layout, hole: o.hole, font: o.font, frame: o.frame, plan: o.plan, tools: o.tools, logoScale: Math.round(o.logoScale * 100), logoMode: logoMode.value, adj })); } catch (e) { }
       evaluateParams(); evaluateAll();
       const b = unionBox([...evalCache.values()].map(r => r.bbox));
       const made = clientKeychainShapes(o, b ? b.x + b.w + 10 : 0, (b ? b.y : 0) + 10, logoCache);
@@ -9863,7 +9915,7 @@
       h('p', { class: 'tip' }, 'Sube el logo (PNG, JPG o SVG), escribe el nombre de la empresa y listo: la app arma la placa con agujero, marco grabado, el logo y el texto.'),
       h('div', { class: 'cw-grid' },
         h('div', { class: 'cw-form' }, row('Logo del cliente', fileIn), row('Cómo usar el logo', logoMode), vecBox, adjBox, row('Empresa', name), row('Lema o texto pequeño', tag), row('Distribución', layout), scaleR.el,
-          row('Forma', shape), row(`Ancho (${unitLabel()})`, wI), row(`Alto (${unitLabel()})`, hI), row(`Esquinas redondeadas (${unitLabel()})`, rI), row('Agujero', holeSel), row(`Diámetro del agujero (${unitLabel()})`, holeI), row('Tipografía', font), h('label', { class: 'check' }, frame, ' Marco grabado alrededor'), status),
+          row('Forma', shape), row(`Ancho (${unitLabel()})`, wI), row(`Alto (${unitLabel()})`, hI), row(`Esquinas redondeadas (${unitLabel()})`, rI), row('Agujero', holeSel), row(`Diámetro del agujero (${unitLabel()})`, holeI), row('Tipografía', font), h('label', { class: 'check' }, frame, ' Marco grabado alrededor'), planL, toolsL, status),
         prev),
       h('div', { class: 'dialog-actions' }, h('button', { onclick: close }, 'Cancelar'), go));
     document.body.append(dialog); dialog.showModal();
