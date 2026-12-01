@@ -4576,7 +4576,8 @@
             h('div', { class: 'btn-grid' },
               h('button', { class: 'primary', onclick: () => openBgTool(s), title: 'Quita el fondo por color o con un pincel' }, 'Quitar fondo…'),
               h('button', { class: 'primary', onclick: () => openTraceTool(s), title: 'Convierte la imagen en contornos que se pueden cortar o grabar' }, 'Vectorizar…'),
-              h('button', { class: 'primary', onclick: () => openCropTool(s), title: 'Recorta la imagen con un recuadro' }, 'Recortar…')));
+              h('button', { class: 'primary', onclick: () => openCropTool(s), title: 'Recorta la imagen con un recuadro' }, 'Recortar…'),
+              h('button', { class: 'primary', onclick: () => openAdjustTool(s), title: 'Brillo, contraste, blanco y negro, puntos (para fotos), voltear, girar, fondo transparente y recorte de márgenes' }, 'Ajustar para grabar…')));
         }
         if (a.realW) box.append(h('button', { class: 'wide', onclick: () => { s.p.w = fmt(a.realW / unitMM); s.p.prop = 'si'; checkpoint(); fullRender(); } }, 'Volver al tamaño original'));
       }
@@ -5764,8 +5765,9 @@
   /* ================= Imágenes: quitar el fondo y vectorizar (trace) ================= */
   const loadImage = href => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('imagen no válida')); i.src = href; });
   function workCanvas(img, maxSide) {
-    const k = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement('canvas');
-    c.width = Math.max(1, Math.round(img.naturalWidth * k)); c.height = Math.max(1, Math.round(img.naturalHeight * k));
+    const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;   // sirve para imágenes y para canvas
+    const k = Math.min(1, maxSide / Math.max(iw, ih)), c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(iw * k)); c.height = Math.max(1, Math.round(ih * k));
     const x = c.getContext('2d', { willReadFrequently: true });
     x.drawImage(img, 0, 0, c.width, c.height);
     return { c, x, w: c.width, h: c.height };
@@ -9610,6 +9612,272 @@
     refresh();
   }
   $('#btnKeychain2').onclick = e => { e.stopPropagation(); menu.hidden = true; openKeychainDialog(); };
+
+  /* ================= Ajustar imágenes para grabar + Llavero con el logo del cliente ================= */
+  // Procesa una imagen (canvas) para el láser: girar/voltear, brillo, contraste, gamma, blanco y negro, difuminado, invertir, fondo transparente y recorte de márgenes
+  function adjustImageCanvas(src, st) {
+    const rot = ((st.rot90 || 0) % 4 + 4) % 4, w0 = src.width, h0 = src.height;
+    const c = document.createElement('canvas');
+    c.width = rot % 2 ? h0 : w0; c.height = rot % 2 ? w0 : h0;
+    const x = c.getContext('2d', { willReadFrequently: true });
+    x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+    x.save(); x.translate(c.width / 2, c.height / 2); x.rotate(rot * Math.PI / 2); x.scale(st.flipX ? -1 : 1, st.flipY ? -1 : 1); x.drawImage(src, -w0 / 2, -h0 / 2); x.restore();
+    const id = x.getImageData(0, 0, c.width, c.height), d = id.data, W = c.width, H = c.height, n = W * H;
+    const C = (st.contrast || 0) * 2.55, f = (259 * (C + 255)) / (255 * (259 - C)), br = (st.brightness || 0) * 1.27, gm = 1 / Math.max(0.1, st.gamma || 1);
+    const tone = v => { v = f * (v - 128 + br) + 128; v = Math.max(0, Math.min(255, v)); return gm === 1 ? v : 255 * Math.pow(v / 255, gm); };
+    const lum = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const r = tone(d[i * 4]), g = tone(d[i * 4 + 1]), b = tone(d[i * 4 + 2]);
+      d[i * 4] = r; d[i * 4 + 1] = g; d[i * 4 + 2] = b;
+      lum[i] = 0.299 * r + 0.587 * g + 0.114 * b;
+    }
+    const mode = st.mode || 'color';
+    if (mode !== 'color') {
+      if (mode === 'difuminado') {
+        const e = Float32Array.from(lum);
+        for (let y = 0; y < H; y++) for (let xx = 0; xx < W; xx++) {
+          const i = y * W + xx, o = e[i] < 128 ? 0 : 255, er = e[i] - o; lum[i] = o;
+          if (xx + 1 < W) e[i + 1] += er * 7 / 16;
+          if (y + 1 < H) { if (xx > 0) e[i + W - 1] += er * 3 / 16; e[i + W] += er * 5 / 16; if (xx + 1 < W) e[i + W + 1] += er * 1 / 16; }
+        }
+      } else if (mode === 'trama') {
+        const B = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+        for (let y = 0; y < H; y++) for (let xx = 0; xx < W; xx++) lum[y * W + xx] = lum[y * W + xx] > (B[(y % 4) * 4 + (xx % 4)] + 0.5) * 16 ? 255 : 0;
+      } else if (mode === 'umbral') {
+        const t = st.level == null ? 128 : st.level;
+        for (let i = 0; i < n; i++) lum[i] = lum[i] < t ? 0 : 255;
+      }
+      for (let i = 0; i < n; i++) {
+        let v = st.invert ? 255 - lum[i] : lum[i];
+        if (st.transparent) { d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = 0; d[i * 4 + 3] = mode === 'gris' || mode === 'color' ? Math.round(255 - v) : (v < 128 ? 255 : 0); }
+        else { d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = v; d[i * 4 + 3] = 255; }
+      }
+    } else if (st.invert) {
+      for (let i = 0; i < n; i++) { d[i * 4] = 255 - d[i * 4]; d[i * 4 + 1] = 255 - d[i * 4 + 1]; d[i * 4 + 2] = 255 - d[i * 4 + 2]; }
+    }
+    x.putImageData(id, 0, 0);
+    if (!st.trim) return c;
+    // recorta los márgenes vacíos (transparentes o casi blancos)
+    let x0 = W, y0 = H, x1 = -1, y1 = -1;
+    for (let y = 0; y < H; y++) for (let xx = 0; xx < W; xx++) {
+      const i = (y * W + xx) * 4, empty = d[i + 3] < 12 || (d[i] > 244 && d[i + 1] > 244 && d[i + 2] > 244);
+      if (!empty) { if (xx < x0) x0 = xx; if (xx > x1) x1 = xx; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    }
+    if (x1 < x0) return c;
+    const pad = Math.round(Math.max(W, H) * 0.01) + 1; x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad); x1 = Math.min(W - 1, x1 + pad); y1 = Math.min(H - 1, y1 + pad);
+    const o = document.createElement('canvas'); o.width = x1 - x0 + 1; o.height = y1 - y0 + 1;
+    o.getContext('2d').drawImage(c, x0, y0, o.width, o.height, 0, 0, o.width, o.height);
+    return o;
+  }
+  // Controles comunes del ajuste de imagen (los usa la herramienta de la imagen y el llavero con logo)
+  function adjustControls(st, onChange, opts = {}) {
+    const rows = [];
+    const modeSel = h('select', {}, ...[['color', 'A color (tal cual)'], ['gris', 'Grises'], ['difuminado', 'Puntos (difuminado, para fotos)'], ['trama', 'Trama ordenada'], ['umbral', 'Blanco y negro (umbral)']].map(([v, t]) => h('option', { value: v }, t)));
+    modeSel.value = st.mode; modeSel.onchange = () => { st.mode = modeSel.value; lvl.el.hidden = st.mode !== 'umbral'; onChange(); };
+    const bri = sliderRow('Brillo', -100, 100, 1, st.brightness, v => { st.brightness = v; onChange(); });
+    const con = sliderRow('Contraste', -100, 100, 1, st.contrast, v => { st.contrast = v; onChange(); });
+    const gam = sliderRow('Medios tonos (gamma)', 0.3, 3, 0.05, st.gamma, v => { st.gamma = v; onChange(); }, v => v.toFixed(2));
+    const lvl = sliderRow('Umbral', 1, 254, 1, st.level == null ? 128 : st.level, v => { st.level = v; onChange(); }); lvl.el.hidden = st.mode !== 'umbral';
+    const chk = (label, key) => { const i = h('input', { type: 'checkbox' }); i.checked = !!st[key]; i.onchange = () => { st[key] = i.checked; onChange(); }; return h('label', { class: 'check' }, i, ' ' + label); };
+    const btn = (label, fn, title) => h('button', { type: 'button', title: title || label, onclick: () => { fn(); onChange(); } }, label);
+    return [h('label', {}, 'Cómo se graba', modeSel), bri.el, con.el, gam.el, lvl.el,
+      chk('Invertir (claro ↔ oscuro)', 'invert'), chk('Fondo transparente (solo se graba lo oscuro)', 'transparent'), chk('Recortar márgenes vacíos', 'trim'),
+      h('div', { class: 'btn-grid' }, btn('↻ Girar', () => { st.rot90 = ((st.rot90 || 0) + 1) % 4; }), btn('↔ Voltear', () => { st.flipX = !st.flipX; }, 'Espejo de izquierda a derecha'), btn('↕ Voltear', () => { st.flipY = !st.flipY; }, 'Espejo de arriba abajo'),
+        btn('Restablecer', () => { Object.assign(st, { brightness: 0, contrast: 0, gamma: 1, mode: 'color', level: 128, invert: false, transparent: false, trim: false, rot90: 0, flipX: false, flipY: false }); modeSel.value = 'color'; bri.inp.value = con.inp.value = 0; bri.out.textContent = con.out.textContent = '0'; gam.inp.value = 1; gam.out.textContent = '1.00'; lvl.el.hidden = true; }))];
+  }
+  const newAdjust = () => ({ brightness: 0, contrast: 0, gamma: 1, mode: 'color', level: 128, invert: false, transparent: false, trim: false, rot90: 0, flipX: false, flipY: false });
+  async function openAdjustTool(s) {
+    const a = doc.assets[s.p.asset];
+    if (!a || a.kind !== 'image') return;
+    if ((num(s, 'rot', 0) || 0) !== 0) { msg('Pon la rotación de la imagen en 0° para ajustarla.'); return; }
+    let img;
+    try { img = await loadImage(a.href); } catch (e) { msg('No se pudo leer la imagen.'); return; }
+    const W = workCanvas(img, 1600), P = workCanvas(img, 600), st = newAdjust();
+    const { dialog, close, head } = imageDialog('Ajustar imagen para grabar', 'Mejora el contraste, convierte a puntos o a blanco y negro, voltea o gira. Lo que ves es lo que se graba: en la madera, lo oscuro se quema.');
+    const view = h('canvas', { class: 'imgtool-canvas' });
+    const draw = () => {
+      const o = adjustImageCanvas(P.c, st); view.width = o.width; view.height = o.height;
+      const c = view.getContext('2d'); c.fillStyle = '#e8cfa0'; c.fillRect(0, 0, o.width, o.height); c.drawImage(o, 0, 0);
+    };
+    const go = h('button', { class: 'primary' }, 'Aplicar a la imagen');
+    go.onclick = () => {
+      const x = len(s, 'x'), y = len(s, 'y'), wmm = Math.abs(len(s, 'w')), hmm = s.p.prop === 'no' ? Math.abs(len(s, 'h')) : wmm * a.h / a.w;
+      const k = wmm / W.w, cx = x + wmm / 2, cy = y + hmm / 2, o = adjustImageCanvas(W.c, st), nid = 'a' + uid();
+      doc.assets[nid] = { ...a, w: o.width, h: o.height, href: o.toDataURL('image/png'), realW: a.realW ? a.realW * o.width / W.w : a.realW };
+      s.p.asset = nid; s.p.w = fmt(o.width * k / unitMM, 3);
+      if (s.p.prop === 'no') s.p.h = fmt(o.height * k / unitMM, 3);
+      const nh = s.p.prop === 'no' ? o.height * k : o.width * k * o.height / o.width;
+      s.p.x = fmt((cx - o.width * k / 2) / unitMM); s.p.y = fmt((cy - nh / 2) / unitMM);
+      close(); checkpoint(); fullRender();
+      msg('Imagen ajustada. Puedes volver a ajustarla, quitarle el fondo o vectorizarla.');
+    };
+    dialog.append(...head, h('div', { class: 'imgtool' }, h('div', { class: 'imgtool-view' }, view), h('div', { class: 'imgtool-side' }, ...adjustControls(st, draw))), h('div', { class: 'dialog-actions' }, h('button', { onclick: close }, 'Cancelar'), go));
+    document.body.append(dialog); dialog.showModal(); draw();
+  }
+
+  // ----- Llavero con el logo del cliente -----
+  function clientKeychainShapes(o, ox, oy, logo) {
+    const K = unitMM, f = mm => fmt(mm / K, 4), W = o.w, H = o.h, out = [];
+    const m = Math.max(3, Math.min(W, H) * 0.08), earD = o.holeD + 2 * o.ringW, r = o.shape === 'pill' ? H / 2 : Math.min(o.r, H / 2, W / 2);
+    const hole = o.hole === 'izq' ? [-earD * 0.22, H / 2] : o.hole === 'der' ? [W + earD * 0.22, H / 2] : [W / 2, -earD * 0.22];
+    const rect = (nm, op, x, y, w, h2, rr) => ({ id: uid(), type: 'rect', name: nm, op, p: { x: f(ox + x), y: f(oy + y), w: f(w), h: f(h2), r: f(rr), rot: '0' } });
+    const circ = (nm, op, x, y, d) => ({ id: uid(), type: 'circle', name: nm, op, p: { x: f(ox + x), y: f(oy + y), d: f(d), rot: '0' } });
+    const grp = (nm, op, mode, kids) => ({ id: uid(), type: 'group', name: nm, op, p: { mode, x: '0', y: '0', rot: '0' }, children: kids });
+    const body = grp('Contorno', 'corte', 'unir', [rect('Placa', 'corte', 0, 0, W, H, r), circ('Argolla', 'corte', hole[0], hole[1], earD)]);
+    out.push(grp('Llavero ' + (o.name || 'cliente'), 'corte', 'restar', [body, circ('Agujero', 'corte', hole[0], hole[1], o.holeD)]));
+    if (o.frame) { const g = Math.max(2, m * 0.45); out.push(rect('Marco', 'marcado', g, g, W - 2 * g, H - 2 * g, Math.max(0, r - g))); }
+    // zonas
+    const hasText = !!(o.name.trim() || o.tag.trim());
+    let lz = { x: m, y: m, w: W - 2 * m, h: H - 2 * m }, tz = null;
+    if (hasText && logo && o.layout !== 'logo') {
+      if (o.layout === 'arriba') { const lh = (H - 2 * m) * 0.6; lz = { x: m, y: m, w: W - 2 * m, h: lh }; tz = { x: m, y: m + lh, w: W - 2 * m, h: H - 2 * m - lh }; }
+      else { const lw = (W - 2 * m) * 0.42; if (o.layout === 'izq') { lz = { x: m, y: m, w: lw, h: H - 2 * m }; tz = { x: m + lw + m * 0.6, y: m, w: W - 2 * m - lw - m * 0.6, h: H - 2 * m }; } else { lz = { x: W - m - lw, y: m, w: lw, h: H - 2 * m }; tz = { x: m, y: m, w: W - 2 * m - lw - m * 0.6, h: H - 2 * m }; } }
+    } else if (hasText) tz = { x: m, y: m, w: W - 2 * m, h: H - 2 * m };
+    if (o.layout === 'logo' && logo) tz = null;
+    const logoOut = [];
+    if (logo) {
+      const sc = Math.min(lz.w / logo.w, lz.h / logo.h) * o.logoScale, lw2 = logo.w * sc, lh2 = logo.h * sc, lx = lz.x + (lz.w - lw2) / 2, ly = lz.y + (lz.h - lh2) / 2;
+      if (logo.kind === 'vector') logoOut.push(importObject('Logo del cliente', logo.polys.map(pl => ({ closed: pl.closed, op: 'grabado', pts: pl.pts.map(([px, py]) => [ox + lx + px * sc, oy + ly + py * sc]) })), []));
+      else {
+        const id = 'a' + uid(); doc.assets = doc.assets || {};
+        doc.assets[id] = { kind: 'image', name: 'Logo del cliente', w: logo.canvas.width, h: logo.canvas.height, href: logo.canvas.toDataURL('image/png'), realW: lw2 };
+        logoOut.push({ id: uid(), type: 'import', name: 'Logo del cliente', op: 'grabado', p: { asset: id, x: f(ox + lx), y: f(oy + ly), w: f(lw2, 3), h: f(lh2, 3), prop: 'si', rot: '0' } });
+      }
+    }
+    out.push(...logoOut);
+    if (tz) {
+      const wid = (str, sz) => measureTextWidth(str, sz, o.font), fitW = tz.w, nm = o.name.trim(), tg = o.tag.trim();
+      // El nombre largo se parte en dos líneas si así se puede leer más grande
+      const fitSize = (arr, top) => { let sz = top; while (sz > 1.5 && arr.some(t => wid(t, sz) > fitW)) sz *= 0.95; return sz; };
+      let nameLines = nm ? [nm] : [];
+      const cap = Math.min(tz.h * 0.5, W * 0.2);
+      if (nm && /\s/.test(nm)) {
+        const words = nm.split(/\s+/); let best = null;
+        for (let k = 1; k < words.length; k++) { const arr = [words.slice(0, k).join(' '), words.slice(k).join(' ')], sz = fitSize(arr, cap); if (!best || sz > best.sz) best = { arr, sz }; }
+        if (best && best.sz > fitSize([nm], cap) * 1.2 && tz.h >= best.sz * 2.4) nameLines = best.arr;
+      }
+      const sizes = [];
+      const nameSz = nameLines.length ? fitSize(nameLines, nameLines.length > 1 ? cap : Math.min(cap, tz.h * 0.6)) : 0;
+      const tagSz = tg ? fitSize([tg], Math.max(2, (nameSz || cap) * 0.55)) : 0;
+      const lines = [...nameLines.map(t => [t, nameSz]), ...(tg ? [[tg, tagSz]] : [])];
+      const tot = lines.reduce((a, l) => a + l[1] * 1.2, 0); let yy = tz.y + (tz.h - tot) / 2;
+      lines.forEach(([str, sz]) => { yy += sz; out.push({ id: uid(), type: 'text', name: str, op: 'grabado', p: { texto: str, fuente: o.font, x: f(ox + tz.x + (tz.w - wid(str, sz)) / 2), y: f(oy + yy), tam: f(sz), rot: '0' } }); yy += sz * 0.2; });
+    }
+    return out;
+  }
+  async function openClientKeychainDialog() {
+    const saved = (() => { try { return JSON.parse(localStorage.getItem('evergreen-love-studio:llavero-logo') || '{}'); } catch (e) { return {}; } })();
+    const dialog = h('dialog', { class: 'batch-dialog', 'aria-label': 'Llavero con el logo del cliente' });
+    const close = () => { dialog.close(); dialog.remove(); };
+    dialog.addEventListener('cancel', e => { e.preventDefault(); close(); });
+    const mmv = (k, d) => saved[k + 'Mm'] !== undefined ? fmt(saved[k + 'Mm'] / unitMM, 3) : (isInch() ? fmt(d / 25.4, 3) : String(d));
+    const numIn = (k, d) => h('input', { type: 'number', step: 'any', min: '0', value: mmv(k, d) });
+    const name = h('input', { type: 'text', value: saved.name !== undefined ? saved.name : 'Ingeniería & Construcción' }), tag = h('input', { type: 'text', value: saved.tag || '' });
+    const wI = numIn('w', 70), hI = numIn('h', 40), rI = numIn('r', 6), holeI = numIn('holeD', 5);
+    const sel = (opts, cur) => { const e = h('select', {}, ...opts.map(([v, t]) => h('option', { value: v }, t))); e.value = cur; return e; };
+    const shape = sel([['rect', 'Rectángulo redondeado'], ['pill', 'Píldora (extremos redondos)']], saved.shape || 'rect');
+    const layout = sel([['izq', 'Logo a la izquierda, texto a la derecha'], ['der', 'Logo a la derecha, texto a la izquierda'], ['arriba', 'Logo arriba, texto abajo'], ['logo', 'Solo el logo']], saved.layout || 'izq');
+    const holeSel = sel([['arriba', 'Agujero arriba (centro)'], ['izq', 'Agujero a la izquierda'], ['der', 'Agujero a la derecha']], saved.hole || 'arriba');
+    const font = h('select', {}, ...FONTS.map(x => h('option', { value: x.id }, x.name))); font.value = saved.font || 'montserrat';
+    const frame = h('input', { type: 'checkbox' }); frame.checked = saved.frame !== false;
+    const scaleR = sliderRow('Tamaño del logo', 40, 100, 1, saved.logoScale || 92, () => later(), v => v + ' %');
+    const logoState = { kind: null, src: null, vec: null, name: '' };
+    const adj = Object.assign(newAdjust(), { mode: 'umbral', contrast: 10, trim: true }, saved.adj || {});
+    const fileIn = h('input', { type: 'file', accept: 'image/*,.svg' });
+    const logoMode = sel([['vector', 'Logo limpio de un solo color (vectorizar)'], ['imagen', 'Imagen con tonos o a color (ajustable)']], saved.logoMode || 'vector');
+    const adjBox = h('div', { class: 'imgtool-side' }); const vecBox = h('div', { class: 'imgtool-side' });
+    const prev = h('div', { class: 'cw-preview dm-preview kc-prev', title: 'Arrastra aquí el logo, o pégalo con Cmd+V' });
+    let vecLevel = saved.vecLevel || null, vecInvert = false, logoCache = null;
+    const status = h('p', { class: 'tip', role: 'status' }, 'Todavía no hay logo: elige un archivo (PNG, JPG o SVG), arrástralo a esta ventana o pégalo con Cmd+V.');
+    const opts = () => ({ name: name.value, tag: tag.value, w: Math.max(20, (parseFloat(wI.value) || 0) * unitMM), h: Math.max(15, (parseFloat(hI.value) || 0) * unitMM), r: Math.max(0, (parseFloat(rI.value) || 0) * unitMM), holeD: Math.max(1.5, (parseFloat(holeI.value) || 0) * unitMM), ringW: 3, shape: shape.value, layout: layout.value, hole: holeSel.value, font: font.value, frame: frame.checked, logoScale: scaleR.inp.value / 100 });
+    const buildLogo = () => {
+      if (logoState.kind === 'svg') return logoState.vec ? { kind: 'vector', w: logoState.vec.w, h: logoState.vec.h, polys: logoState.vec.polys } : null;
+      if (!logoState.src) return null;
+      if (logoMode.value === 'vector') {
+        const sc = workCanvas(logoState.src, 500), pre = adjustImageCanvas(sc.c, { ...newAdjust(), mode: 'color', trim: true }), id = pre.getContext('2d').getImageData(0, 0, pre.width, pre.height);
+        const lvl = vecLevel == null ? otsuLevel(grayOf(id.data, pre.width, pre.height)) : vecLevel;
+        const loops = traceImageData(id, pre.width, pre.height, { level: lvl, blur: 1, tol: 0.6, minArea: 12, invert: vecInvert });
+        if (!loops.length) return null;
+        return { kind: 'vector', w: pre.width, h: pre.height, polys: loops.map(lp => ({ closed: true, pts: lp })), level: lvl };
+      }
+      const wc = workCanvas(logoState.src, 900);
+      return { kind: 'image', w: 0, h: 0, canvas: adjustImageCanvas(wc.c, adj) };
+    };
+    const refresh = () => {
+      let lg = buildLogo(); if (lg && lg.kind === 'image') { lg.w = lg.canvas.width; lg.h = lg.canvas.height; }
+      logoCache = lg;
+      const o = opts(), before = new Set(Object.keys(doc.assets || {})), shapes = clientKeychainShapes(o, 0, 0, lg), cut = [], eng = [], marks = [], img = [];
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const s of shapes) {
+        const r = evalShape(s); if (!r || !r.bbox) { continue; }
+        x0 = Math.min(x0, r.bbox.x); y0 = Math.min(y0, r.bbox.y); x1 = Math.max(x1, r.bbox.x + r.bbox.w); y1 = Math.max(y1, r.bbox.y + r.bbox.h);
+        for (const it of r.items) {
+          for (const p of it.polys) if (p.closed) (it.op === 'corte' ? cut : it.op === 'marcado' ? marks : eng).push('M' + p.pts.map(q => q[0].toFixed(2) + ' ' + q[1].toFixed(2)).join('L') + 'Z');
+          for (const g of it.images || []) img.push(`<image href="${g.href}" x="${g.x}" y="${g.y}" width="${g.w}" height="${g.h}"/>`);
+        }
+      }
+      for (const k of Object.keys(doc.assets || {})) if (!before.has(k)) delete doc.assets[k];
+      const w = x1 - x0, pad = 4;
+      prev.innerHTML = `<svg viewBox="${x0 - pad} ${y0 - pad} ${w + 2 * pad} ${y1 - y0 + 2 * pad}" width="100%"><rect x="${x0 - pad}" y="${y0 - pad}" width="${w + 2 * pad}" height="${y1 - y0 + 2 * pad}" fill="#e8cfa0"/><path d="${cut.join('')}" fill="#f1dcb4" fill-rule="evenodd" stroke="#d33" stroke-width="${Math.max(0.3, w / 400)}"/>${img.join('')}<path d="${marks.join('')}" fill="none" stroke="#6b4a2b" stroke-width="${Math.max(0.2, w / 500)}"/><path d="${eng.join('')}" fill="#3a2412" fill-rule="evenodd"/></svg>`;
+      status.textContent = lg ? (logoState.kind === 'svg' ? 'Logo SVG listo.' : logoMode.value === 'vector' ? `Logo vectorizado: ${lg.polys.length} contorno(s). Ajusta el umbral si falta o sobra detalle.` : 'Logo como imagen ajustable.') : (logoState.src || logoState.vec ? 'No se encontró ninguna forma en el logo: prueba con «Imagen con tonos» o mueve el umbral.' : status.textContent);
+      vecBox.hidden = !(logoState.kind === 'img' && logoMode.value === 'vector'); adjBox.hidden = !(logoState.kind === 'img' && logoMode.value === 'imagen');
+    };
+    let tm = 0; const later = () => { clearTimeout(tm); tm = setTimeout(async () => { try { await loadFont(font.value); } catch (e) { } refresh(); }, 140); };
+    const levelRow = sliderRow('Umbral (qué es logo)', 1, 254, 1, vecLevel || 128, v => { vecLevel = v; later(); });
+    const invSel = sel([['no', 'El logo es lo oscuro'], ['si', 'El logo es lo claro']], 'no'); invSel.onchange = () => { vecInvert = invSel.value === 'si'; later(); };
+    vecBox.append(levelRow.el, h('label', {}, 'Qué parte es el logo', invSel));
+    adjBox.append(...adjustControls(adj, later));
+    const setLogoFile = async file => {
+      if (!file) return;
+      try {
+        if (/\.svg$/i.test(file.name) || /svg/.test(file.type)) {
+          const a = importSvgFile(await file.text(), file.name);
+          if (!a || a.kind !== 'vector' || !a.polys.length) throw new Error('el SVG no tiene trazos');
+          logoState.kind = 'svg'; logoState.vec = { w: 1, h: a.h / a.w, polys: a.polys.map(pl => ({ closed: pl.closed, pts: pl.pts })) };
+        } else {
+          const im = await importImageLogo(file); const ic = await loadImage(im.href); const c = document.createElement('canvas'); c.width = ic.naturalWidth; c.height = ic.naturalHeight; c.getContext('2d').drawImage(ic, 0, 0);
+          logoState.kind = 'img'; logoState.src = c; vecLevel = null; levelRow.inp.value = 128;
+        }
+        logoState.name = file.name; later();
+      } catch (e) { console.error('logo', e); msg('No se pudo leer el logo: ' + e.message); }
+    };
+    fileIn.onchange = () => setLogoFile(fileIn.files[0]);
+    dialog.addEventListener('paste', e => { const f2 = [...(e.clipboardData && e.clipboardData.files || [])].find(x => /^image\//.test(x.type)); if (f2) { e.preventDefault(); setLogoFile(f2); } });
+    for (const t of ['dragover', 'drop']) prev.addEventListener(t, e => { e.preventDefault(); if (t === 'drop') setLogoFile(e.dataTransfer.files[0]); });
+    const row = (label, el) => h('label', { class: 'cw-row' }, h('span', {}, label), el);
+    for (const el of [name, tag, wI, hI, rI, holeI, shape, layout, holeSel, font, frame, logoMode]) el.addEventListener('input', later);
+    const go = h('button', { class: 'primary' }, 'Crear el llavero');
+    go.onclick = async () => {
+      const o = opts();
+      try { await loadFont(o.font); } catch (e) { }
+      refresh();
+      try { localStorage.setItem('evergreen-love-studio:llavero-logo', JSON.stringify({ name: name.value, tag: tag.value, wMm: o.w, hMm: o.h, rMm: o.r, holeDMm: o.holeD, shape: o.shape, layout: o.layout, hole: o.hole, font: o.font, frame: o.frame, logoScale: Math.round(o.logoScale * 100), logoMode: logoMode.value, adj })); } catch (e) { }
+      evaluateParams(); evaluateAll();
+      const b = unionBox([...evalCache.values()].map(r => r.bbox));
+      const made = clientKeychainShapes(o, b ? b.x + b.w + 10 : 0, (b ? b.y : 0) + 10, logoCache);
+      doc.shapes.push(...made); sel = new Set(made.map(s => s.id));
+      close(); checkpoint(); fullRender(); fitView();
+      msg(logoCache ? 'Llavero creado con el logo. Puedes mover, escalar o ajustar el logo seleccionándolo («Ajustar para grabar…»).' : 'Llavero creado sin logo: importa el logo del cliente con «Importar» o arrástralo a la página.');
+    };
+    dialog.append(h('h2', {}, 'Llavero con el logo del cliente'),
+      h('p', { class: 'tip' }, 'Sube el logo (PNG, JPG o SVG), escribe el nombre de la empresa y listo: la app arma la placa con agujero, marco grabado, el logo y el texto.'),
+      h('div', { class: 'cw-grid' },
+        h('div', { class: 'cw-form' }, row('Logo del cliente', fileIn), row('Cómo usar el logo', logoMode), vecBox, adjBox, row('Empresa', name), row('Lema o texto pequeño', tag), row('Distribución', layout), scaleR.el,
+          row('Forma', shape), row(`Ancho (${unitLabel()})`, wI), row(`Alto (${unitLabel()})`, hI), row(`Esquinas redondeadas (${unitLabel()})`, rI), row('Agujero', holeSel), row(`Diámetro del agujero (${unitLabel()})`, holeI), row('Tipografía', font), h('label', { class: 'check' }, frame, ' Marco grabado alrededor'), status),
+        prev),
+      h('div', { class: 'dialog-actions' }, h('button', { onclick: close }, 'Cancelar'), go));
+    document.body.append(dialog); dialog.showModal();
+    try { await loadFont(font.value); } catch (e) { }
+    refresh();
+  }
+  $('#btnLogoKeychain').onclick = e => { e.stopPropagation(); menu.hidden = true; openClientKeychainDialog(); };
+  // Arrastrar archivos (SVG, DXF, PNG, JPG) sobre la página los importa
+  window.addEventListener('dragover', e => { if (e.dataTransfer && [...e.dataTransfer.types].includes('Files') && !e.target.closest('dialog')) e.preventDefault(); });
+  window.addEventListener('drop', async e => {
+    if (!e.dataTransfer || !e.dataTransfer.files.length || e.target.closest('dialog')) return;
+    e.preventDefault();
+    for (const f2 of e.dataTransfer.files) { try { await importFile(f2); } catch (err) { msg('No se pudo importar ' + f2.name + ': ' + err.message); } }
+  });
 
   function openStretchDialog(s) {
     const dialog = h('dialog', { class: 'batch-dialog', 'aria-label': 'Agrandar pieza' });
