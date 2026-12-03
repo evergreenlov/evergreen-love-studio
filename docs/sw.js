@@ -17,6 +17,7 @@ const FILES = [
  "lib/opentype.min.js",
  "lib/qrcode.js",
  "lib/arte-ingenieria.js",
+ "lib/arte-compas.js",
  "lib/fonts/Allura.ttf",
  "lib/fonts/AbrilFatface.ttf",
  "lib/fonts/AlexBrush.ttf",

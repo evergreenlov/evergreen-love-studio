@@ -8046,7 +8046,29 @@
       h('div', { class: 'cw-form' }, row('Línea 1 (grande)', l1), row('Línea 2 (más pequeña)', l2), row('Tipografía', font), row('Teléfono (opcional)', tel), row('Correo electrónico (opcional)', mail), logoL, toolsL), h('div', { class: 'dialog-actions' }, h('button', { onclick: close }, 'Cancelar'), go));
     document.body.append(dialog); dialog.showModal();
   }
+  /* ================= Llavero «Compás de ingeniería» (A calado / B sólido) ================= */
+  // Usa el arte vectorizado de lib/arte-compas.js: la silueta se corta (con el orificio de 4 mm para la anilla) y el dibujo se graba
+  function compasTemplate(variant) {
+    return function (units, sheet) {
+      const d = newDoc(units), A = window.ARTE_COMPAS && window.ARTE_COMPAS[variant];
+      if (sheet) d.sheet = { ...sheet };
+      d.name = variant === 'A' ? 'Llavero compás de ingeniería (calado)' : 'Llavero compás de ingeniería (sólido)';
+      d.params = [];
+      if (!A) return d;
+      const old = doc; doc = d;
+      try {
+        const k = (units === 'in' ? 25.4 * 2.5 : 63.5) / A.h;   // alto sugerido: 2.5″ (63.5 mm)
+        const sc = pts => pts.map(([x, y]) => [x * k, y * k]);
+        const hole = Array.from({ length: 48 }, (_, i) => [A.hole[0] * k + 2 * Math.cos(i * Math.PI / 24), A.hole[1] * k + 2 * Math.sin(i * Math.PI / 24)]);   // orificio de 4 mm
+        const mk = (name, op, loops) => { const ob = importObject(name, loops.map(l => ({ closed: true, op, pts: l })), []); ob.op = op; return ob; };
+        d.shapes.push(mk('Contorno del llavero (corte)', 'corte', [sc(A.cut), hole, ...A.holes.map(sc)]), mk('Compás (grabado)', 'grabado', A.ink.map(sc)));
+      } finally { doc = old; }
+      return d;
+    };
+  }
   const TEMPLATES = {
+    'compas-a': compasTemplate('A'),
+    'compas-b': compasTemplate('B'),
     ingenieria: ingenieriaTemplate,
     building: buildingTemplate,
     'domino-4': dominoTallTemplate,
